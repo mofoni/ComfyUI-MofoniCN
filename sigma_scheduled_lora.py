@@ -46,11 +46,20 @@ class SigmaScheduledLora:
 
         # 2. Extract step schedule array
         if isinstance(sigma_schedule, torch.Tensor):
-            schedule_list = sigma_schedule.cpu().numpy().flatten().tolist()
+            schedule_list = sigma_schedule.detach().cpu().flatten().tolist()
         elif isinstance(sigma_schedule, (list, tuple)):
             schedule_list = [float(x) for x in sigma_schedule]
         else:
             schedule_list = []
+
+        # SIGMAS carry the noise level (0..sigma_max), not the LoRA strength.
+        # Normalize on the largest value so strength_model stays the upper bound,
+        # then drop the final end-sigma which is not a sampling step of its own.
+        if len(schedule_list) > 1:
+            sigma_max = max(schedule_list)
+            if sigma_max > 0:
+                schedule_list = [s / sigma_max for s in schedule_list]
+            schedule_list = schedule_list[:-1]
 
         total_scheduled_steps = len(schedule_list)
         model_lora = model.clone()
@@ -153,62 +162,53 @@ class SigmaScheduledLora:
             state = {
                 "last_scale": 0.0,
                 "current_step": 0,
+                "last_sigma": None,
                 "patches": patches,
             }
 
             prev_wrapper = model_lora.model_options.get("model_function_wrapper", None)
 
-            # In-place parameter wrapper for sampler execution pass
-            def step_lora_wrapper(apply_model, args):
-                c = args.get("c", {})
-                transformer_options = c.get("transformer_options", {})
-                step = transformer_options.get("step", None)
+            def set_scale(scale):
+                diff = scale - state["last_scale"]
+                if diff != 0.0:
+                    for param, delta in state["patches"]:
+                        param.data.add_(delta.to(device=param.device, dtype=param.dtype), alpha=diff)
+                    state["last_scale"] = scale
 
-                if step is None:
-                    step = state["current_step"]
+            def step_lora_wrapper(apply_model, args):
+                transformer_options = args.get("c", {}).get("transformer_options", {})
+                current_sigma = transformer_options.get("sigmas", None)
+
+                # transformer_options carries no step index, and a batch split calls
+                # this wrapper more than once per step, so only count a new step
+                # when the sigma value actually changes.
+                if current_sigma is None:
                     state["current_step"] += 1
                 else:
-                    if step == 0:
+                    prev = state["last_sigma"]
+                    if prev is None:
                         state["current_step"] = 0
-                    else:
-                        state["current_step"] = step
+                    elif not torch.equal(prev, current_sigma):
+                        # Sigmas fall monotonically during sampling, so a rising
+                        # value means a new run started and the counter restarts.
+                        if float(current_sigma) > float(prev):
+                            state["current_step"] = 0
+                        else:
+                            state["current_step"] += 1
+                    state["last_sigma"] = current_sigma
 
-                # Reset previous weights if a new run starts
-                if step == 0 and state["last_scale"] != 0.0:
-                    prev = state["last_scale"]
-                    for param, delta in state["patches"]:
-                        param.data.add_(delta.to(device=param.device, dtype=param.dtype), alpha=-prev)
-                    state["last_scale"] = 0.0
+                step = state["current_step"]
+                step_weight = schedule_list[step] if step < total_scheduled_steps else 0.0
+                set_scale(strength_model * step_weight)
 
-                # Compute step multiplier
-                if step < total_scheduled_steps:
-                    step_weight = float(schedule_list[step])
-                else:
-                    step_weight = 0.0
-
-                target_scale = strength_model * step_weight
-                scale_diff = target_scale - state["last_scale"]
-
-                # Perform fast in-place tensor addition for active step
-                if scale_diff != 0.0:
-                    for param, delta in state["patches"]:
-                        param.data.add_(delta.to(device=param.device, dtype=param.dtype), alpha=scale_diff)
-                    state["last_scale"] = target_scale
-
-                # Execute base model forward pass
-                if prev_wrapper is not None:
-                    out = prev_wrapper(apply_model, args)
-                else:
-                    out = apply_model(args["input"], args["timestep"], **args["c"])
-
-                # Cleanly restore base parameters after final step
-                if total_scheduled_steps > 0 and step >= total_scheduled_steps - 1 and state["last_scale"] != 0.0:
-                    curr = state["last_scale"]
-                    for param, delta in state["patches"]:
-                        param.data.add_(delta.to(device=param.device, dtype=param.dtype), alpha=-curr)
-                    state["last_scale"] = 0.0
-
-                return out
+                try:
+                    if prev_wrapper is not None:
+                        return prev_wrapper(apply_model, args)
+                    return apply_model(args["input"], args["timestep"], **args["c"])
+                finally:
+                    # model.clone() shares its parameters with the original model, so
+                    # a scale left in place would stack on every later run.
+                    set_scale(0.0)
 
             model_lora.model_options["model_function_wrapper"] = step_lora_wrapper
 

@@ -41,8 +41,13 @@ installed fails with a clear error message. Every other node in this pack is una
 
 | Node | Description |
 |---|---|
-| **Sigma Scheduled LoRA** | Applies a LoRA whose strength follows a per-step schedule from a `SIGMAS` input instead of a fixed value. The CLIP part is patched statically. |
 | **Curve to Sigmas** | Converts a Curve Editor curve into a `SIGMAS` tensor. The normalized curve range `0.0–1.0` is linearly remapped to `rescale_min`–`rescale_max`. |
+
+### Experimental
+
+| Node | Description |
+|---|---|
+| **Sigma Scheduled LoRA** | Applies a LoRA whose strength follows a per-step schedule from a `SIGMAS` input instead of a fixed value. Sigma values are normalized against the largest one, so `strength_model` stays the upper bound and the schedule works the same on SD and Flux-style models. The CLIP part is patched statically. |
 
 ### SEGS tiling
 
