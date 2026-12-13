@@ -1,0 +1,14 @@
+[project]
+name = "comfyui-mofonicn"
+description = "Custom ComfyUI nodes: prompt helpers, seeded randomizers, SEGS tiling utilities and a sigma-scheduled LoRA loader."
+version = "0.1.0"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+
+[project.urls]
+Repository = "https://github.com/mofoni/ComfyUI-MofoniCN"
+
+[tool.comfy]
+PublisherId = "mofoni"
+DisplayName = "MofoniCN"
+Icon = ""
