@@ -3,6 +3,12 @@
 A small collection of custom nodes for [ComfyUI](https://github.com/comfyanonymous/ComfyUI):
 prompt helpers, seeded randomizers, SEGS tiling utilities and a sigma-scheduled LoRA loader.
 
+> **Disclaimer**
+>
+> This pack was vibe-coded with an AI assistant. It has not been systematically
+> reviewed, audited or tested for edge cases. Read the code before you rely on
+> it, and use it at your own risk.
+
 ## Installation
 
 ```bash
