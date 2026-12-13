@@ -1,0 +1,8 @@
+# No pip dependencies.
+#
+# This pack only uses packages that ship with ComfyUI itself (torch, numpy,
+# Pillow) plus the ComfyUI core API.
+#
+# One node has an external requirement that cannot be installed via pip:
+#   Make Tile SEGS (Advanced)  ->  ComfyUI-Impact-Pack
+# Install it through ComfyUI-Manager or clone it into custom_nodes/.
